@@ -4,6 +4,7 @@
 
 using Airroll.CameraRig;
 using Airroll.Car;
+using Airroll.Dig;
 using Airroll.Input;
 using UnityEngine;
 
@@ -12,9 +13,13 @@ namespace Airroll.World
     public class TestMapBootstrap : MonoBehaviour
     {
         public float groundSize = 300f;
+        [Tooltip("Side of the diggable square in the middle of the map, metres.")]
+        public float digAreaSize = 128f;
         public Vector3 spawnPosition = new Vector3(0f, 0.5f, 0f);
         [Tooltip("Material every test-map material is copied from, so its shader is kept in builds.")]
         public Material baseMaterial;
+        [Tooltip("Material for the diggable ground and dirt clods (shader Airroll/DigTerrain).")]
+        public Material terrainMaterial;
 
         /// <summary>Unity's built-in "Ignore Raycast" layer: the car's wheel rays skip it.</summary>
         const int CarLayer = 2;
@@ -23,10 +28,19 @@ namespace Airroll.World
         {
             if (FindAnyObjectByType<CarController>() != null) return;
 
+            if (baseMaterial == null) baseMaterial = Resources.Load<Material>("Airroll/TestMapBase");
+            if (terrainMaterial == null) terrainMaterial = Resources.Load<Material>("Airroll/DigTerrain");
+            if (terrainMaterial == null)
+            {
+                var shader = Shader.Find("Airroll/DigTerrain");
+                if (shader != null) terrainMaterial = new Material(shader);
+            }
+
             BuildLighting();
-            BuildGround();
+            var terrain = BuildGround();
             BuildObstacles();
             var car = BuildCar();
+            BuildSpoon(car, terrain);
             BuildCamera(car);
 
             var hud = gameObject.AddComponent<DebugHud>();
@@ -61,16 +75,72 @@ namespace Airroll.World
             RenderSettings.ambientGroundColor = new Color(0.25f, 0.22f, 0.2f);
         }
 
-        void BuildGround()
+        DigTerrain BuildGround()
         {
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            ground.name = "Ground";
-            ground.transform.position = new Vector3(0f, -0.5f, 0f);
-            ground.transform.localScale = new Vector3(groundSize, 1f, groundSize);
-            var mat = Mat(Color.white, 0.1f);
-            mat.mainTexture = GridTexture();
+            var grid = GridTexture();
+
+            // Diggable square in the middle.
+            var terrainMat = terrainMaterial != null ? new Material(terrainMaterial) : Mat(Color.white, 0.1f);
+            terrainMat.mainTexture = grid;
+            var terrainGo = new GameObject("Dig Terrain");
+            terrainGo.SetActive(false);
+            var terrain = terrainGo.AddComponent<DigTerrain>();
+            terrain.size = digAreaSize;
+            terrain.material = terrainMat;
+            terrainGo.SetActive(true); // builds the chunks
+            float half = terrain.size * 0.5f;
+
+            // Solid ground all around it, as four slabs so the middle stays open.
+            var mat = Mat(new Color(0.47f, 0.52f, 0.29f), 0.08f);
+            mat.mainTexture = grid;
             mat.mainTextureScale = new Vector2(groundSize / 4f, groundSize / 4f);
-            ground.GetComponent<Renderer>().sharedMaterial = mat;
+            float outer = groundSize * 0.5f;
+            float band = outer - half;
+            Slab("Ground north", new Vector3(0f, -0.5f, half + band * 0.5f), new Vector3(groundSize, 1f, band), mat);
+            Slab("Ground south", new Vector3(0f, -0.5f, -half - band * 0.5f), new Vector3(groundSize, 1f, band), mat);
+            Slab("Ground east", new Vector3(half + band * 0.5f, -0.5f, 0f), new Vector3(band, 1f, terrain.size), mat);
+            Slab("Ground west", new Vector3(-half - band * 0.5f, -0.5f, 0f), new Vector3(band, 1f, terrain.size), mat);
+            // Bedrock under the dig area, in case anything falls through.
+            Slab("Bedrock", new Vector3(0f, -terrain.bedrockDepth - 0.6f, 0f), new Vector3(terrain.size, 1f, terrain.size), mat);
+
+            var clodMesh = GetPrimitiveMesh(PrimitiveType.Cube);
+            var clodMat = terrainMaterial != null ? new Material(terrainMaterial) : Mat(terrain.dugSoil, 0.05f);
+            clodMat.mainTexture = null;
+            DirtParticles.Create(terrainGo.transform, clodMat, clodMesh);
+            return terrain;
+        }
+
+        static void Slab(string name, Vector3 pos, Vector3 scale, Material mat)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.position = pos;
+            go.transform.localScale = scale;
+            go.GetComponent<Renderer>().sharedMaterial = mat;
+        }
+
+        static Mesh GetPrimitiveMesh(PrimitiveType type)
+        {
+            var tmp = GameObject.CreatePrimitive(type);
+            var mesh = tmp.GetComponent<MeshFilter>().sharedMesh;
+            DestroyImmediate(tmp);
+            return mesh;
+        }
+
+        void BuildSpoon(CarController car, DigTerrain terrain)
+        {
+            var spoon = car.gameObject.AddComponent<SpoonTool>();
+            spoon.terrain = terrain;
+            spoon.particles = terrain.GetComponentInChildren<DirtParticles>();
+            spoon.BuildVisual(Mat(new Color(0.78f, 0.8f, 0.83f), 0.85f), Mat(new Color(0.2f, 0.2f, 0.22f), 0.3f));
+
+            var glow = Mat(new Color(0.3f, 0.9f, 1f), 0.9f);
+            if (glow.HasProperty("_EmissionColor"))
+            {
+                glow.EnableKeyword("_EMISSION");
+                glow.SetColor("_EmissionColor", new Color(0.3f, 0.9f, 1f) * 2f);
+            }
+            car.gameObject.AddComponent<HoverVisuals>().Build(car, glow);
         }
 
         static Texture2D GridTexture()

@@ -29,6 +29,10 @@ namespace Airroll.Input
         public bool BoostHeld;
         public bool PowerslideHeld;
         public bool ResetPressed;
+        /// <summary>Hold to lower the digging tool.</summary>
+        public bool DigHeld;
+        /// <summary>Toggles hover mode.</summary>
+        public bool HoverPressed;
         public AirRollMode AirRoll;
 
         /// <summary>
@@ -66,6 +70,7 @@ namespace Airroll.Input
         CarInputState _state;
         bool _jumpLatched;
         bool _resetLatched;
+        bool _hoverLatched;
         AirRollMode _lastDirectional = AirRollMode.None;
 
         void Awake()
@@ -94,8 +99,10 @@ namespace Airroll.Input
             // between two fixed updates is never lost.
             _jumpLatched |= s.JumpPressed;
             _resetLatched |= s.ResetPressed;
+            _hoverLatched |= s.HoverPressed;
             s.JumpPressed = _jumpLatched;
             s.ResetPressed = _resetLatched;
+            s.HoverPressed = _hoverLatched;
             _state = s;
         }
 
@@ -104,8 +111,10 @@ namespace Airroll.Input
         {
             _jumpLatched = false;
             _resetLatched = false;
+            _hoverLatched = false;
             _state.JumpPressed = false;
             _state.ResetPressed = false;
+            _state.HoverPressed = false;
         }
 
         bool PadActive(Gamepad pad)
@@ -137,6 +146,8 @@ namespace Airroll.Input
             s.BoostHeld = pad[cfg.GetButton(CarAction.Boost)].isPressed;
             s.PowerslideHeld = pad[cfg.GetButton(CarAction.Powerslide)].isPressed;
             s.ResetPressed = pad[cfg.GetButton(CarAction.Reset)].wasPressedThisFrame;
+            s.DigHeld = pad[cfg.GetButton(CarAction.Dig)].isPressed;
+            s.HoverPressed = pad[cfg.GetButton(CarAction.Hover)].wasPressedThisFrame;
 
             s.AirRoll = ResolveAirRoll(
                 pad[cfg.GetButton(CarAction.AirRollFree)].isPressed,
@@ -170,6 +181,8 @@ namespace Airroll.Input
             s.BoostHeld = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
             s.PowerslideHeld = kb.leftCtrlKey.isPressed;
             s.ResetPressed = kb.rKey.wasPressedThisFrame;
+            s.DigHeld = kb.fKey.isPressed;
+            s.HoverPressed = kb.hKey.wasPressedThisFrame;
 
             bool free = kb.leftCtrlKey.isPressed;
             if (kb.qKey.wasPressedThisFrame) _lastDirectional = AirRollMode.Left;

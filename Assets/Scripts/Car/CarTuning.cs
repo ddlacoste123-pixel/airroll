@@ -51,6 +51,45 @@ namespace Airroll.Car
         [Tooltip("THROTTLE_AIR_ACCEL = 200/3 uu/s^2")]
         public float airThrottleAccel = 0.6667f;
 
+        [Header("Flips (dodges)")]
+        [Tooltip("Stick deflection needed for the second jump to become a flip (DODGE_DEADZONE).")]
+        public float dodgeDeadzone = 0.5f;
+        [Tooltip("Speed added in the flip direction (500 uu/s).")]
+        public float dodgeImpulse = 5f;
+        [Tooltip("Backflips push a little harder (533 / 500).")]
+        public float dodgeBackwardScale = 1.066f;
+        public float flipTime = 0.65f;
+        [Tooltip("FLIP_TORQUE_Y = 224 (front/back flip), as rad/s^2.")]
+        public float flipTorquePitch = 224f * AerialModel.TorqueScale;
+        [Tooltip("FLIP_TORQUE_X = 260 (side flip), as rad/s^2.")]
+        public float flipTorqueRoll = 260f * AerialModel.TorqueScale;
+
+        [Header("Hover (upgradable)")]
+        [Tooltip("Height the hover holds above the ground, metres.")]
+        public float hoverHeight = 1.1f;
+        [Tooltip("Thrusters only push off ground closer than this.")]
+        public float hoverRange = 3.5f;
+        public float hoverSpring = 38f;
+        public float hoverDamping = 8.5f;
+        [Tooltip("Gentle up-and-down drift while hovering, metres.")]
+        public float hoverBob = 0.045f;
+        public float hoverAccel = 11f;
+        public float hoverMaxSpeed = 15f;
+        [Tooltip("Forward drag while hovering, per second. Low = floaty.")]
+        public float hoverDrag = 0.55f;
+        [Tooltip("Sideways drag while hovering, per second. Higher = tighter turns.")]
+        public float hoverLateralDrag = 2.6f;
+        public float hoverYawRate = 2.4f;
+        [Tooltip("Degrees the car leans into throttle while hovering.")]
+        public float hoverLean = 9f;
+        [Tooltip("Degrees the car banks into turns while hovering.")]
+        public float hoverBank = 14f;
+        public float hoverLevelStrength = 8f;
+        public float hoverFuelCapacity = 100f;
+        public float hoverFuelUsePerSecond = 9f;
+        [Tooltip("Refill per second while the wheels are on the ground.")]
+        public float hoverFuelRegenPerSecond = 16f;
+
         [Header("Suspension")]
         public float suspensionRest = 0.14f;
         public float wheelRadius = 0.16f;

@@ -3,6 +3,7 @@
 // 110 FOV, -3 angle).
 
 using Airroll.Car;
+using Airroll.Feel;
 using UnityEngine;
 
 namespace Airroll.CameraRig
@@ -47,7 +48,9 @@ namespace Airroll.CameraRig
             Vector3 pivot = target.transform.position;
             transform.position = pivot - _heading * distance + Vector3.up * height;
             Quaternion look = Quaternion.LookRotation(pivot + Vector3.up * (height * 0.55f) - transform.position, Vector3.up);
-            transform.rotation = look * Quaternion.Euler(-angle, 0f, 0f);
+            var shake = CameraShake.Sample(Time.deltaTime);
+            transform.rotation = look * Quaternion.Euler(-angle, 0f, shake.w);
+            transform.position += transform.right * shake.x + transform.up * shake.y;
         }
     }
 }

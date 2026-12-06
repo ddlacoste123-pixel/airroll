@@ -24,7 +24,9 @@ namespace Airroll.Input
         AirRollRight,
         Powerslide,
         Reset,
-        Pause
+        Pause,
+        Dig,
+        Hover
     }
 
     [Serializable]
@@ -72,6 +74,8 @@ namespace Airroll.Input
             new ButtonBinding(CarAction.AirRollRight, GamepadButton.RightShoulder),
             new ButtonBinding(CarAction.Reset, GamepadButton.Select),
             new ButtonBinding(CarAction.Pause, GamepadButton.Start),
+            new ButtonBinding(CarAction.Dig, GamepadButton.North),
+            new ButtonBinding(CarAction.Hover, GamepadButton.RightStick),
         };
 
         public GamepadButton GetButton(CarAction action)

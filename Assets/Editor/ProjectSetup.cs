@@ -2,6 +2,7 @@
 //  - IL2CPP scripting backend for desktop builds (compiled to native code, much harder to
 //    decompile than Mono builds)
 //  - a 120 Hz fixed timestep, matching the reference car physics
+//  - materials in Assets/Resources/Airroll (kept in builds)
 //  - Assets/Scenes/TestMap.unity with the test-map bootstrap, opened and added to the build
 // Run again any time from the menu: Airroll > Run Project Setup.
 
@@ -18,7 +19,9 @@ namespace Airroll.EditorTools
     public static class ProjectSetup
     {
         const string ScenePath = "Assets/Scenes/TestMap.unity";
-        const string MaterialPath = "Assets/Materials/TestMapBase.mat";
+        // In Resources so builds keep them (and their shaders) even without a scene reference.
+        const string MaterialPath = "Assets/Resources/Airroll/TestMapBase.mat";
+        const string TerrainMaterialPath = "Assets/Resources/Airroll/DigTerrain.mat";
         const string DoneKey = "airroll.projectSetup.v1";
 
         static ProjectSetup()
@@ -70,29 +73,47 @@ namespace Airroll.EditorTools
                 }
             }
 
+            EnsureMaterials();
             EnsureTestMap(openScene);
+        }
+
+        static void EnsureFolder(string parent, string name)
+        {
+            if (!AssetDatabase.IsValidFolder($"{parent}/{name}")) AssetDatabase.CreateFolder(parent, name);
+        }
+
+        static void EnsureMaterials()
+        {
+            EnsureFolder("Assets", "Resources");
+            EnsureFolder("Assets/Resources", "Airroll");
+            if (AssetDatabase.LoadAssetAtPath<Material>(MaterialPath) == null)
+            {
+                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                AssetDatabase.CreateAsset(new Material(shader) { name = "TestMapBase" }, MaterialPath);
+            }
+            if (AssetDatabase.LoadAssetAtPath<Material>(TerrainMaterialPath) == null)
+            {
+                var shader = Shader.Find("Airroll/DigTerrain");
+                if (shader != null)
+                    AssetDatabase.CreateAsset(new Material(shader) { name = "DigTerrain" }, TerrainMaterialPath);
+                else
+                    Debug.LogWarning("Airroll: shader Airroll/DigTerrain not found; run Airroll > Run Project Setup again once it has imported.");
+            }
+            AssetDatabase.SaveAssets();
         }
 
         static void EnsureTestMap(bool openScene)
         {
             if (!System.IO.File.Exists(ScenePath))
             {
-                if (!AssetDatabase.IsValidFolder("Assets/Materials")) AssetDatabase.CreateFolder("Assets", "Materials");
-                if (!AssetDatabase.IsValidFolder("Assets/Scenes")) AssetDatabase.CreateFolder("Assets", "Scenes");
-
-                var mat = AssetDatabase.LoadAssetAtPath<Material>(MaterialPath);
-                if (mat == null)
-                {
-                    var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-                    mat = new Material(shader) { name = "TestMapBase" };
-                    AssetDatabase.CreateAsset(mat, MaterialPath);
-                }
+                EnsureFolder("Assets", "Scenes");
 
                 if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
                 var go = new GameObject("Test Map");
                 var boot = go.AddComponent<TestMapBootstrap>();
-                boot.baseMaterial = mat;
+                boot.baseMaterial = AssetDatabase.LoadAssetAtPath<Material>(MaterialPath);
+                boot.terrainMaterial = AssetDatabase.LoadAssetAtPath<Material>(TerrainMaterialPath);
                 EditorSceneManager.SaveScene(scene, ScenePath);
                 Debug.Log($"Airroll: created {ScenePath}. Press Play to drive.");
             }

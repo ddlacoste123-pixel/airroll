@@ -34,6 +34,11 @@ namespace Airroll.Car
         public float Speed => _rb != null ? _rb.linearVelocity.magnitude : 0f;
         public AirRollMode AirRoll { get; private set; }
         public bool Boosting { get; private set; }
+        public bool Hovering { get; private set; }
+        public float HoverFuel { get; private set; }
+        /// <summary>0..1, how hard the hover thrusters are pushing (for visuals and audio).</summary>
+        public float HoverThrust { get; private set; }
+        public bool Flipping => _flipping;
 
         Rigidbody _rb;
         CarInput _input;
@@ -48,6 +53,9 @@ namespace Airroll.Car
         float _stuckTime;
         bool _touchingSomething;
         float _wheelSpin;
+        bool _flipping;
+        float _flipTimer;
+        Vector2 _flipDir;
 
         readonly bool[] _wheelHit = new bool[4];
         readonly float[] _wheelCompression = new float[4];
@@ -70,6 +78,7 @@ namespace Airroll.Car
             _spawnPosition = transform.position;
             _spawnRotation = transform.rotation;
             Boost = tuning.boostCapacity * 0.33f;
+            HoverFuel = tuning.hoverFuelCapacity;
         }
 
         public void SetSpawn(Vector3 position, Quaternion rotation)
@@ -85,7 +94,8 @@ namespace Airroll.Car
             transform.SetPositionAndRotation(_spawnPosition, _spawnRotation);
             _rb.linearVelocity = Vector3.zero;
             _rb.angularVelocity = Vector3.zero;
-            _hasJumped = _hasDoubleJumped = _jumping = false;
+            _hasJumped = _hasDoubleJumped = _jumping = _flipping = false;
+            Hovering = false;
         }
 
         void FixedUpdate()
@@ -107,12 +117,25 @@ namespace Airroll.Car
             Vector3 fwd = transform.forward;
             ForwardSpeed = Vector3.Dot(_rb.linearVelocity, fwd);
 
-            if (Grounded)
+            if (input.HoverPressed) Hovering = !Hovering && HoverFuel > 1f;
+            if (Hovering && HoverFuel <= 0f) Hovering = false;
+
+            if (Hovering)
+            {
+                Hover(input, dt);
+                if (input.JumpPressed)
+                {
+                    // Jumping drops out of hover with a strong hop, ready for an aerial.
+                    Hovering = false;
+                    StartJump(Vector3.up);
+                }
+            }
+            else if (Grounded)
             {
                 // Still on the wheels for a few ticks right after a jump: keep the jump state.
                 if (!_jumping)
                 {
-                    _hasJumped = _hasDoubleJumped = false;
+                    _hasJumped = _hasDoubleJumped = _flipping = false;
                     _timeSinceJump = 0f;
                 }
                 Drive(input, dt);
@@ -134,7 +157,9 @@ namespace Airroll.Car
             }
 
             UpdateBoost(input, dt, fwd);
-            AutoRight(dt);
+            UpdateHoverFuel(dt);
+            if (!Hovering) HoverThrust = Mathf.MoveTowards(HoverThrust, 0f, dt * 4f);
+            if (!Hovering) AutoRight(dt);
             ClampSpeed();
             _input.ConsumePresses();
         }
@@ -227,7 +252,8 @@ namespace Airroll.Car
                 : !_hasDoubleJumped;
             if (input.JumpPressed && canAirJump)
             {
-                _rb.linearVelocity += up * tuning.jumpImpulse;
+                if (input.Stick.magnitude >= tuning.dodgeDeadzone) StartDodge(input.Stick);
+                else _rb.linearVelocity += up * tuning.jumpImpulse;
                 _hasDoubleJumped = true;
                 _jumping = false;
             }
@@ -239,8 +265,99 @@ namespace Airroll.Car
             AirRoll = input.AirRoll;
             Vector3 localW = Quaternion.Inverse(_rb.rotation) * _rb.angularVelocity;
             var w = CarAngularVelocity.FromUnityLocal(localW);
-            w = AerialModel.Step(w, input.ToAirControls(), dt);
+            var controls = input.ToAirControls();
+            if (_flipping)
+            {
+                _flipTimer += dt;
+                if (_flipTimer >= tuning.flipTime) _flipping = false;
+            }
+            if (_flipping)
+            {
+                // The flip owns the axes it turns; the stick can still steer the others.
+                if (Mathf.Abs(_flipDir.y) > 0.1f) controls.Pitch = 0f;
+                if (Mathf.Abs(_flipDir.x) > 0.1f) { controls.Roll = 0f; controls.Yaw = 0f; }
+                w = AerialModel.ApplyAirControl(w, controls, dt);
+                w.Pitch += _flipDir.y * tuning.flipTorquePitch * dt;
+                w.Roll += _flipDir.x * tuning.flipTorqueRoll * dt;
+                w = AerialModel.ClampAngularSpeed(w);
+            }
+            else
+            {
+                w = AerialModel.Step(w, controls, dt);
+            }
             _rb.angularVelocity = _rb.rotation * w.ToUnityLocal();
+        }
+
+        static Vector3 Flat(Vector3 v, Vector3 fallback)
+        {
+            v.y = 0f;
+            return v.sqrMagnitude > 1e-4f ? v.normalized : fallback;
+        }
+
+        void StartDodge(Vector2 stick)
+        {
+            // Stick forward = front flip, back = backflip, sideways = side flip.
+            _flipDir = stick.normalized;
+            Vector3 fwdFlat = Flat(transform.forward, Flat(-transform.up, Vector3.forward));
+            Vector3 rightFlat = Vector3.Cross(Vector3.up, fwdFlat);
+            float forward = _flipDir.y * (_flipDir.y < 0f ? tuning.dodgeBackwardScale : 1f);
+            Vector3 v = _rb.linearVelocity + (fwdFlat * forward + rightFlat * _flipDir.x) * tuning.dodgeImpulse;
+            // A flip stops the fall, which is what makes flip resets and dodges feel crisp.
+            if (v.y < 0f) v.y = 0f;
+            _rb.linearVelocity = v;
+            _flipping = true;
+            _flipTimer = 0f;
+        }
+
+        void Hover(CarInputState input, float dt)
+        {
+            var t = tuning;
+            Vector3 v = _rb.linearVelocity;
+            const float probeLift = 0.3f;
+
+            float bob = t.hoverBob * Mathf.Sin(Time.time * 2.3f);
+            float lift;
+            if (Physics.Raycast(_rb.position + Vector3.up * probeLift, Vector3.down, out var hit,
+                    t.hoverRange + probeLift, groundMask, QueryTriggerInteraction.Ignore))
+            {
+                float height = hit.distance - probeLift;
+                float err = t.hoverHeight + bob - height;
+                lift = Mathf.Clamp(t.gravity + t.hoverSpring * err - t.hoverDamping * v.y, 0f, t.gravity * 3f);
+            }
+            else
+            {
+                // Out of range: thrusters can only slow the fall.
+                lift = t.gravity * 0.55f;
+            }
+            HoverThrust = Mathf.Clamp01(lift / (t.gravity * 2f));
+            _rb.AddForce(Vector3.up * lift, ForceMode.Acceleration);
+
+            Vector3 fwdFlat = Flat(transform.forward, Vector3.forward);
+            Vector3 rightFlat = Vector3.Cross(Vector3.up, fwdFlat);
+            _rb.AddForce(fwdFlat * (input.Throttle * t.hoverAccel), ForceMode.Acceleration);
+
+            Vector3 vh = new Vector3(v.x, 0f, v.z);
+            float vf = Vector3.Dot(vh, fwdFlat), vr = Vector3.Dot(vh, rightFlat);
+            _rb.AddForce(-fwdFlat * (vf * t.hoverDrag) - rightFlat * (vr * t.hoverLateralDrag), ForceMode.Acceleration);
+            float over = vh.magnitude - t.hoverMaxSpeed;
+            if (over > 0f && !input.BoostHeld)
+                _rb.AddForce(-vh.normalized * (over * 4f), ForceMode.Acceleration);
+
+            // Stay level, lean into throttle and bank into turns, yaw with the stick.
+            float steer = input.Stick.x;
+            Vector3 desiredUp = Quaternion.AngleAxis(input.Throttle * t.hoverLean, rightFlat) * Vector3.up;
+            desiredUp = Quaternion.AngleAxis(-steer * t.hoverBank, fwdFlat) * desiredUp;
+            Vector3 level = Vector3.Cross(transform.up, desiredUp) * t.hoverLevelStrength;
+            Vector3 targetW = level + Vector3.up * (steer * t.hoverYawRate);
+            _rb.angularVelocity = Vector3.Lerp(_rb.angularVelocity, targetW, 1f - Mathf.Exp(-10f * dt));
+        }
+
+        void UpdateHoverFuel(float dt)
+        {
+            if (Hovering)
+                HoverFuel = Mathf.Max(0f, HoverFuel - tuning.hoverFuelUsePerSecond * dt);
+            else if (Grounded)
+                HoverFuel = Mathf.Min(tuning.hoverFuelCapacity, HoverFuel + tuning.hoverFuelRegenPerSecond * dt);
         }
 
         void UpdateBoost(CarInputState input, float dt, Vector3 fwd)
